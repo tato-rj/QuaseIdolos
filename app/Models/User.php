@@ -167,7 +167,9 @@ class User extends Authenticatable
 
     public function checkLiveGig()
     {
-        $this->liveGig = $this->gig()->live()->first();
+        // Confirmed participation is history, not the currently selected event.
+        $this->liveGig = $this->gig()->wherePivotNull('created_at')->live()
+            ->orderByDesc('participants.id')->first();
     }
 
     public function liveGigExists()
@@ -234,24 +236,98 @@ class User extends Authenticatable
         return $this->email == 'arthurvillar@gmail.com';
     }
 
-    public function join(EventModel $gig)
+    public function withMembershipLock(callable $callback)
     {
-        Participant::by($this)->unconfirmed()->delete();
+        // Membership/submission writers take the user lock first, then event
+        // locks in ID order. Queue validation/mutation still requires the event lock.
+        return $this->getConnection()->transaction(function () use ($callback) {
+            $this->newQuery()->whereKey($this->id)->lockForUpdate()->firstOrFail();
 
-        $this->songRequests()->waiting()->delete();
-        
-        $this->gig()->save($gig);
+            return $callback();
+        }, 3);
+    }
 
-        $this->checkLiveGig();
+    public function join(EventModel $gig, callable $validate = null)
+    {
+        $cancelled = [];
+        $event = $this->withMembershipLock(function () use ($gig, $validate, &$cancelled) {
+            $cancelled = [];
+            // Administrators can operate simultaneous events without removing
+            // their membership or requests from another event/device.
+            $leaving = $this->admin ? collect() : Participant::by($this)->unconfirmed()
+                ->where('gig_id', '!=', $gig->id)->pluck('gig_id');
+            if (! $this->admin)
+                $leaving = $leaving->merge($this->songRequests()->waiting()
+                    ->where('gig_id', '!=', $gig->id)->pluck('gig_id'));
+            $ids = $leaving->push($gig->id)->unique()->sort()->values();
+            $locked = collect();
+            foreach (Gig::whereIn('id', $ids)->orderBy('id')->get() as $candidate) {
+                $locked->put($candidate->id, $candidate->withSetlistLock(function ($fresh) { return $fresh; }));
+            }
+            $target = $locked->get($gig->id);
+            abort_unless($target, 404);
+            if ($validate)
+                $validate($target);
 
-        return $this->liveGig;
+            if (! $this->admin) {
+                foreach ($locked as $previous) {
+                    if (! $previous->is($target))
+                        $cancelled = array_merge($cancelled, $this->cancelWaitingIn($previous));
+                }
+                Participant::by($this)->unconfirmed()->where('gig_id', '!=', $target->id)->delete();
+            }
+
+            // Attaching membership must not save a stale copy of the event itself.
+            $this->gig()->syncWithoutDetaching([$target->id => ['created_at' => null]]);
+
+            return $target;
+        });
+        $this->liveGig = $event;
+        if (auth()->id() == $this->id)
+            \App\Support\LiveEventContext::remember($this, $event);
+        $this->broadcastCancellations($cancelled);
+
+        return $event;
     }
 
     public function leave(EventModel $gig)
     {
-        Participant::in($gig)->by($this)->delete();
+        $cancelled = $this->withMembershipLock(function () use ($gig) {
+            return $gig->withSetlistLock(function ($event) {
+                $cancelled = $this->cancelWaitingIn($event);
+                Participant::in($event)->by($this)->unconfirmed()->delete();
 
-        $this->songRequests()->waiting()->delete();
+                return $cancelled;
+            });
+        });
+        if ($this->liveGig && $this->liveGig->is($gig))
+            $this->liveGig = null;
+        $this->broadcastCancellations($cancelled);
+    }
+
+    protected function cancelWaitingIn(Gig $gig): array
+    {
+        $cancelled = $gig->setlist()->where('user_id', $this->id)->waiting()->with('song')->get();
+        foreach ($cancelled as $entry) {
+            $entry->setRelation('gig', $gig);
+            $entry->cancel();
+            $gig->updateSet(true);
+        }
+        if ($cancelled->isNotEmpty())
+            $gig->sortSetlist();
+
+        return $cancelled->all();
+    }
+
+    protected function broadcastCancellations(array $entries): void
+    {
+        foreach ($entries as $entry) {
+            try {
+                \App\Events\SongCancelled::dispatch($entry);
+            } catch (\Exception $e) {
+                report($e);
+            }
+        }
     }
 
     public function joined(EventModel $gig)
@@ -266,12 +342,12 @@ class User extends Authenticatable
 
     public function tryToJoin($gigs)
     {
-        if ($this->liveGig || $this->banned())
+        if (request()->attributes->get('live_event_pinned') || $this->liveGig || $this->banned())
             return null;
 
         if ($gigs->count() == 1 && $gigs->first()->isLive()){
             if (! $gigs->first()->password()->required()) {
-                $this->join($gigs->first());
+                $this->joinAutomatically($gigs->first());
                 return 'pages.gigs.welcome.modal';
             } else {
                 return 'pages.gigs.modals.password';
@@ -285,18 +361,26 @@ class User extends Authenticatable
             return null;
 
         if ($gigs->count() == 1 && $gigs->first()->isLive()) {
-            $current = $this->gig()->live()->first();
+            $current = $this->liveGig;
 
             if ($current && $current->is($gigs->first()))
                 return null;
 
             if (! $gigs->first()->password()->required()) {
-                $this->join($gigs->first());
+                $this->joinAutomatically($gigs->first());
                 return 'pages.gigs.welcome.modal';
             } else {
                 return 'pages.gigs.modals.password';
             }
         }
+    }
+
+    protected function joinAutomatically(Gig $gig)
+    {
+        return $this->join($gig, function ($event) {
+            if (! $event->isLive() || $event->password()->required())
+                \App\Support\LiveEventContext::reject();
+        });
     }
 
     public function scopeByEmail($query, $email = null)

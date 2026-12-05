@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\{Gig, Venue, Participant, Admin, Show, Song, Set};
 use Illuminate\Http\Request;
 use App\Events\GigFinished;
+use App\Support\LiveEventContext;
 
 class GigsController extends Controller
 {
@@ -60,7 +61,11 @@ class GigsController extends Controller
 
         $this->authorize('join', $gig);
 
-        auth()->user()->join($gig);
+        $gig = auth()->user()->join($gig, function ($event) {
+            if (! $event->isLive() || $event->isPaused())
+                LiveEventContext::reject();
+            $this->authorize('join', $event);
+        });
 
         $redirect = session()->has('origin') ? redirect(session('origin')) : back();
         
@@ -70,6 +75,7 @@ class GigsController extends Controller
     public function leave(Request $request, Gig $gig)
     {
         auth()->user()->leave($gig);
+        LiveEventContext::remember(auth()->user(), auth()->user()->liveGig);
         
         return back()->with('success', 'Você não está mais participando desse evento');
     }

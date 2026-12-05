@@ -6,26 +6,34 @@ use Illuminate\Http\Request;
 use App\Models\{Song, SongRequest};
 use App\Events\{SongRequested, SongFinished, SongCancelled};
 use App\Http\Requests\{SongRequestForm, ChangeSongRequestForm};
+use App\Support\LiveEventContext;
 
 class SongRequestsController extends Controller
 {
     public function store(Request $request, Song $song, SongRequestForm $form)
     {
-        $songRequest = auth()->user()->liveGig->withSetlistLock(function ($gig) use ($request, $song, $form) {
-            auth()->user()->liveGig = $gig;
+        $user = auth()->user();
+        $event = $user->liveGig;
+        $songRequest = $user->withMembershipLock(function () use ($user, $event, $request, $song, $form) {
+            return $event->withSetlistLock(function ($gig) use ($user, $request, $song, $form) {
+                // Joining/leaving may have completed while this submission waited.
+                if (! $user->gig()->wherePivotNull('created_at')->whereKey($gig->id)->exists())
+                    LiveEventContext::reject();
+                $user->liveGig = $gig;
 
-            // Another request may have filled or closed the event while we waited.
-            if (! $form->authorize())
-                $form->failedAuthorization();
+                // Another request may have filled or closed the event while we waited.
+                if (! $form->authorize())
+                    $form->failedAuthorization();
 
-            $songRequest = (new SongRequest)->add(auth()->user(), $song, $gig, $request->user_name);
-            $songRequest->setRelation('gig', $gig);
-            $songRequest->inviteMany($request->input('participants', []));
+                $songRequest = (new SongRequest)->add($user, $song, $gig, $request->user_name);
+                $songRequest->setRelation('gig', $gig);
+                $songRequest->inviteMany($request->input('participants', []));
 
-            if ($request->has('recommended'))
-                $songRequest->update(['was_recommended' => true]);
+                if ($request->has('recommended'))
+                    $songRequest->update(['was_recommended' => true]);
 
-            return $songRequest;
+                return $songRequest;
+            });
         });
 
         try {

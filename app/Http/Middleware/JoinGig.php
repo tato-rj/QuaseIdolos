@@ -21,6 +21,9 @@ class JoinGig
      */
     public function handle(Request $request, Closure $next)
     {
+        if ($request->attributes->get('live_event_pinned'))
+            return $next($request);
+
         session()->forget('origin');
         // if (auth()->check() && ! auth()->user()->gig()->live()->exists()) {
         if (auth()->check() && ! auth()->user()->liveGigExists()) {

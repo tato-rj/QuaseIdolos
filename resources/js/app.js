@@ -1,4 +1,5 @@
 require('./bootstrap/setup');
+require('./utilities/LiveEventContext')(window.axios, window.$, document, window.location, window.app && window.app.liveEvent);
 require('./bootstrap/helpers');
 require('./bootstrap/extensions');
 require('./bootstrap/utilities');

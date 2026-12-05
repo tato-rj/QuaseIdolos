@@ -164,6 +164,7 @@ a {
         'url' => \Request::root(),
         'user' => auth()->check() ? auth()->user() : null,
         'gig' => auth()->check() ? auth()->user()->liveGig : null,
+        'liveEvent' => \App\Support\LiveEventContext::key(auth()->check() ? auth()->user()->liveGig : null),
         'chatUrls' => [
             'unreadCount' => route('chat.unread-count'),
             'showUser' => route('chat.user'),

@@ -41,7 +41,9 @@ if (($argv[1] ?? '') === 'worker') {
     $controller = new SongRequestsController;
 
     try {
-        if ($action === 'store') {
+        if ($action === 'store' || $action === 'store-event') {
+            if ($action === 'store-event')
+                auth()->user()->liveGig = Gig::findOrFail($entryId);
             $song = Song::findOrFail($songId);
             $request = Request::create(route('song-requests.store', $song), 'POST');
             $route = clone app('router')->getRoutes()->getByName('song-requests.store');
@@ -54,6 +56,10 @@ if (($argv[1] ?? '') === 'worker') {
 
             file_put_contents($ready, 'ready');
             $controller->store($request, $song, $form);
+        } elseif ($action === 'join') {
+            $gig = Gig::findOrFail($songId);
+            file_put_contents($ready, 'ready');
+            auth()->user()->join($gig);
         } elseif ($action === 'resize') {
             $gig = Gig::findOrFail($songId);
             $request = Request::create(route('gig.update', $gig), 'PATCH', [
@@ -77,6 +83,10 @@ if (($argv[1] ?? '') === 'worker') {
         echo "accepted\n";
     } catch (SetlistException $e) {
         echo "limited\n";
+    } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+        if ($e->getStatusCode() !== 409)
+            throw $e;
+        echo "stale\n";
     }
     exit(0);
 }
@@ -104,8 +114,8 @@ function concurrent(Gig $gig, array $jobs): array
 
         $deadline = microtime(true) + 15;
         while (count(glob($directory.'/*')) < count($jobs)) {
-            foreach ($processes as $process) {
-                if (! $process->isRunning())
+            foreach ($processes as $index => $process) {
+                if (! $process->isRunning() && ! file_exists($directory.'/'.$index))
                     throw new RuntimeException('Worker exited before the barrier: '.$process->getErrorOutput().$process->getOutput());
             }
             if (microtime(true) > $deadline)
@@ -217,6 +227,47 @@ $set = $gig->sets()->first();
 if ($set->queue != 1 || $set->songs_left != 1 || $set->isFinished() || $gig->setlist()->count() !== 1)
     throw new RuntimeException('Concurrent cancellation returned a slot more than once.');
 echo "cancel: 4 competing cancellations, exactly 1 slot returned\n";
+
+// Membership changes and stale submissions must serialize across two events.
+$first = Gig::factory()->live()->create(['set_limit' => 3]);
+$second = Gig::factory()->live()->create(['set_limit' => 3]);
+Set::new($first);
+Set::new($second);
+$guest = User::factory()->create();
+$guest->join($first);
+concurrent($first, [
+    ['join', (string) $guest->id, (string) $second->id, '0'],
+    ['store-event', (string) $guest->id, (string) $song->id, (string) $first->id],
+]);
+if ($guest->gig()->wherePivotNull('created_at')->count() !== 1
+    || ! $guest->gig()->wherePivotNull('created_at')->whereKey($second->id)->exists()
+    || $first->setlist()->waiting()->exists() || $second->setlist()->exists()
+    || $first->sets()->first()->queue != 0 || $first->sets()->first()->songs_left != 3)
+    throw new RuntimeException('A simultaneous switch/submission crossed event boundaries or lost a slot.');
+echo "switch/submit: an old event submission cannot enter the new event or leave an orphan queue entry\n";
+
+$guest->join($first);
+concurrent($first, [
+    ['join', (string) $guest->id, (string) $first->id, '0'],
+    ['join', (string) $guest->id, (string) $second->id, '0'],
+    ['join', (string) $guest->id, (string) $first->id, '0'],
+]);
+if ($guest->gig()->wherePivotNull('created_at')->count() !== 1)
+    throw new RuntimeException('Concurrent joins left multiple active guest memberships.');
+echo "join: competing selections leave exactly one active guest membership\n";
+
+$admin->join($first);
+$admin->join($second);
+concurrent($first, [
+    ['store-event', (string) $admin->id, (string) $song->id, (string) $first->id],
+    ['store-event', (string) $admin->id, (string) $song->id, (string) $second->id],
+]);
+foreach ([$first, $second] as $event) {
+    if ($event->setlist()->count() !== 1 || $event->sets()->first()->queue != 1
+        || $event->sets()->first()->songs_left != 2)
+        throw new RuntimeException('Concurrent administrator submissions crossed events.');
+}
+echo "multi-event admin: simultaneous submissions stay in their page's event with independent counters\n";
 
 // Exercise the reverse migration too, without dropping the integration data.
 Artisan::call('migrate:rollback', ['--step' => 1, '--force' => true]);
