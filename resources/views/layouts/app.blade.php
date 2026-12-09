@@ -182,7 +182,7 @@ a {
             @auth
                 @include('pages.gigs.banner')
 
-                @if($hasInvitations = auth()->user()->invitations()->unconfirmed()->exists())
+                @if(auth()->user()->invitations()->unconfirmed()->exists())
                 @include('pages.participants.modals.confirm')
                 @endif
         
@@ -213,17 +213,20 @@ a {
         @unless(isset($raw))
             @include('layouts.components.alerts')
 
-            @if($modal = session('modal'))
-            @include($modal)
-            @php(session()->forget('modal'))
-            @elseif(empty($hasInvitations) && ! session('invite-confirmed') && ! session('setlist-error') && ($guestLiveGigs = request()->attributes->get('guest_live_gigs')))
-            @include('pages.gigs.modals.guest-picker')
+            @if($modal = session()->pull('modal'))
+                @if($guestLiveGigs->count() < 2 || ! in_array($modal, ['pages.gigs.modals.select', 'pages.gigs.modals.password', 'pages.gigs.welcome.modal']))
+                @include($modal)
+                @endif
             @endif
 
             @unless(auth()->check())
             @include('auth.login.modal')
             @endunless
         @endunless
+
+        @if($guestLiveGigs->count() > 1)
+            @include('pages.gigs.modals.guest-picker')
+        @endif
 
         @include('components.placeholders.cardapio')
 
@@ -272,7 +275,16 @@ $(document).on('hidden.bs.modal', '.cardapio-song-modal', function() {
 let invitationVideo = document.getElementById('participant-video-confirmed')
 
 if (invitationVideo) {
-    invitationVideo.play();
+    const picker = $('#guest-live-gigs-modal');
+    if (picker.length) {
+        const splash = $($(invitationVideo).data('target')).hide();
+        picker.one('hidden.bs.modal', function() {
+            splash.show();
+            invitationVideo.play();
+        });
+    } else {
+        invitationVideo.play();
+    }
 
     invitationVideo.addEventListener('ended',hideOnEnd,false);
 
@@ -307,61 +319,57 @@ $('.table-container select[name="order_by"]').on('change', function() {
 
 const searchRequests = new Map();
 
-function cancelSearch(targetId)
-{
-    const state = searchRequests.get(targetId);
-    if (state) {
-        clearTimeout(state.timer);
-        state.request.cancel();
-    }
-}
-
 function showResults(targetId, data)
 {
     $(targetId).html(data).triggerHandler('search:updated');
 }
 
-function search(targetId, url, table, paginate, input)
+function updateSearch(field, submitted = false)
 {
+    const $field = $(field);
+    const input = field.value.trim();
+    const targetId = $field.data('target');
     if (! searchRequests.has(targetId))
         searchRequests.set(targetId, {request: new LatestRequest(axios), timer: null});
 
-    searchRequests.get(targetId).request.get(url, { params: { input: input, table: table, paginate: paginate } })
-         .then(function(response) {
-            if (! response)
-                return;
+    const state = searchRequests.get(targetId);
+    clearTimeout(state.timer);
+    state.request.cancel();
 
-            showResults(targetId, response.data);
-         })
-         .catch(function(error) {
-            log(error);
-        });
+    if (targetId === '#results' && location.search !== (input ? '?input=' + encodeURIComponent(input) : ''))
+        url(input ? ['input', input] : []);
+
+    if (!input || (!submitted && input.length < 3)) {
+        showResults(targetId, '');
+        return;
+    }
+
+    function loadResults() {
+        const params = {input, table: $field.data('table'), paginate: $field.data('paginate')};
+        state.request.get($field.data('url'), {params}).then(function(response) {
+            if (response) showResults(targetId, response.data);
+        }).catch(log);
+    }
+
+    if (submitted)
+        loadResults();
+    else
+        state.timer = setTimeout(loadResults, 150);
 }
 
-$(document).ready(function() {
-    $(document).on('input', 'input[name="search"]', function() {
-        const $input = $(this);
-        const input = $input.val().trim();
-        const targetId = $input.data('target');
-        cancelSearch(targetId);
-        if (targetId === '#results')
-            url(input.length ? ['input', input] : []);
+$(document).on('input', '#cardapio-search input[type="search"], input[name="search"]', function() {
+    updateSearch(this);
+});
 
-        if (input.length < 3) {
-            showResults(targetId, '');
-        } else {
-            if (! searchRequests.has(targetId))
-                searchRequests.set(targetId, {request: new LatestRequest(axios), timer: null});
-
-            searchRequests.get(targetId).timer = setTimeout(function() {
-                search(targetId, $input.data('url'), $input.data('table'), $input.data('paginate'), input);
-            }, 150);
-        }
-    });
+$('#cardapio-search form').on('submit', function(event) {
+    event.preventDefault();
+    const field = this.elements.input;
+    field.blur();
+    updateSearch(field, true);
 });
 
 $(document).on('click', '#cardapio-search .search-clear, #results #clear-results', function() {
-    $('#cardapio-search input[name="search"]').val('').trigger('input').trigger('focus');
+    $('#cardapio-search input[type="search"]').val('').trigger('input').trigger('focus');
 });
 
 $(document).on('hidden.bs.modal', '.song-request-modal', function (e) {
@@ -639,11 +647,7 @@ $('.load-more').click(function() {
 });
 </script>
 
-<script type="text/javascript">
-$(document).ready(function() {
-    $('.modal-autoshow').modal('show');
-});
-</script>
+@include('layouts.components.auto-modals')
 
 <script type="text/javascript">
        $(document).on('keypress', '[data-datepicker]', function(e){

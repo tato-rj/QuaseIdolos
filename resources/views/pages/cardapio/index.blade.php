@@ -14,8 +14,8 @@
 	padding-right: 2.75rem;
 }
 
-#cardapio-search .search-icon {
-	pointer-events: none;
+#cardapio-search input::-webkit-search-cancel-button {
+	-webkit-appearance: none;
 }
 
 #cardapio-search input:placeholder-shown ~ .search-clear,
@@ -27,7 +27,7 @@
 	width: 2.75rem;
 }
 
-#cardapio-search .search-clear:focus-visible {
+#cardapio-search button:focus-visible {
 	outline: 2px solid #b32743 !important;
 	outline-offset: -4px;
 }
@@ -41,6 +41,8 @@
 
 		<div id="cardapio-search" class="text-center">
 			@searchbar([
+				'submitUrl' => route('cardapio.index'),
+				'name' => 'input',
 				'url' => route('cardapio.search'),
 				'paginate' => true,
 				'clearLabel' => __('views/cardapio.reset-btn'),

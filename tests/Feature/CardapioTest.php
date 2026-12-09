@@ -8,6 +8,26 @@ use App\Models\{Song, Artist, Genre};
 class CardapioTest extends AppTest
 {
     /** @test */
+    public function the_search_form_can_submit_a_short_query_without_javascript()
+    {
+        $song = Song::factory()->create(['name' => 'Faixa de teste']);
+        $html = $this->get(route('cardapio.index'))->assertOk()->getContent();
+        $document = new \DOMDocument();
+        $document->loadHTML($html, LIBXML_NOERROR | LIBXML_NOWARNING);
+        $xpath = new \DOMXPath($document);
+        $form = $xpath->query('//*[@id="cardapio-search"]//form[@role="search"]')->item(0);
+        $this->assertNotNull($form);
+        $this->assertSame('get', $form->getAttribute('method'));
+        $this->assertFalse($form->hasAttribute('onsubmit'));
+        $field = $xpath->query('.//input[@type="search" and @enterkeyhint="search"]', $form)->item(0);
+        $this->assertNotNull($field);
+
+        $query = http_build_query([$field->getAttribute('name') => 'fa']);
+        $this->get($form->getAttribute('action').'?'.$query)->assertOk()
+            ->assertSeeInOrder(['id="results"', $song->name, 'id="cardapio-browse" hidden'], false);
+    }
+
+    /** @test */
     public function opening_a_text_search_places_matches_before_the_hidden_browse_options()
     {
         $song = Song::factory()->create(['name' => 'Search layout fixture']);

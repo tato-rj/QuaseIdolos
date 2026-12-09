@@ -5,6 +5,7 @@ namespace App\Http\Middleware;
 use Closure;
 use Illuminate\Http\Request;
 use App\Models\Gig;
+use App\Support\GuestEventPicker;
 use App\Support\LiveEventContext;
 
 class LiveGig
@@ -19,7 +20,6 @@ class LiveGig
     public function handle(Request $request, Closure $next)
     {
         $user = $request->user();
-        $ready = null;
         if ($user) {
             $user->loadMissing('admin');
 
@@ -49,31 +49,24 @@ class LiveGig
             }
 
             // A venue link may select an event; polling and writes must never do so.
+            $venue = subdomain();
+            $chooseEvent = $venue && ! $user->liveGig && GuestEventPicker::choices($request)->count() > 1;
             if ($request->isMethod('GET') && ! $request->ajax()
-                && $request->routeIs('home', 'cardapio.index', 'favorites.index') && subdomain())
+                && $request->routeIs('home', 'cardapio.index', 'favorites.index') && $venue && ! $chooseEvent)
                 $this->checkSubdomain();
 
             // Preserve the existing single-event entry flow for unjoined users.
             // An existing selection is never replaced by this fallback.
             $pickerEntry = $request->routeIs('gig.entry') || ($request->routeIs('gig.join') && $request->boolean('guest_picker'));
-            if (! $user->liveGig && ! $request->ajax() && ! $pickerEntry) {
+            if (! $user->liveGig && ! $request->ajax() && ! $pickerEntry && ! $chooseEvent) {
                 $ready = Gig::inSubdomain()->ready()->get();
+                if (! $venue)
+                    $request->attributes->set('guest_live_gigs', $ready->where('is_live', true));
                 $user->tryToJoin($ready);
             }
 
             if ($request->isMethod('GET') && ! $request->ajax())
                 LiveEventContext::remember($user, $user->liveGig);
-        }
-
-        if ((! $user || (! $user->admin && ! $user->liveGig))
-            && $request->isMethod('GET') && ! $request->ajax() && ! $request->expectsJson()
-            && $request->routeIs('home', 'cardapio.index', 'about', 'reservas', 'calendar.index')) {
-            $liveGigs = $ready !== null
-                ? $ready->where('is_live', true)
-                : Gig::inSubdomain()->public()->ready()->live()->get(['id', 'name', 'venue_id', 'is_paused']);
-            if ($liveGigs->count() > 1) {
-                $request->attributes->set('guest_live_gigs', $liveGigs);
-            }
         }
 
         return $next($request);

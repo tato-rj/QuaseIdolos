@@ -5,6 +5,7 @@ namespace App\Http\Middleware;
 use Closure;
 use Illuminate\Http\Request;
 use App\Models\Gig;
+use App\Support\GuestEventPicker;
 
 class JoinGig
 {
@@ -21,7 +22,8 @@ class JoinGig
      */
     public function handle(Request $request, Closure $next)
     {
-        if ($request->attributes->get('live_event_pinned') || $request->attributes->has('guest_live_gigs'))
+        if ($request->attributes->get('live_event_pinned')
+            || ($request->routeIs('cardapio.index') && GuestEventPicker::choices($request)->count() > 1))
             return $next($request);
 
         session()->forget('origin');

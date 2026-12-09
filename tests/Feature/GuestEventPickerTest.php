@@ -11,7 +11,7 @@ class GuestEventPickerTest extends AppTest
     private const MODAL = 'id="guest-live-gigs-modal"';
 
     /** @test */
-    public function visitors_see_the_current_public_live_choices_once_on_entry()
+    public function visitors_see_the_current_public_live_choices_on_every_landing()
     {
         Gig::factory()->create();
         Gig::factory()->live()->sandbox()->create();
@@ -28,11 +28,18 @@ class GuestEventPickerTest extends AppTest
             ->assertSee(route('gig.entry', $first))->assertSee(route('gig.entry', $second))
             ->assertDontSee('value="0793"', false);
 
-        $this->get(route('home'))->assertOk()->assertDontSee(self::MODAL, false);
-        Gig::factory()->live()->paused()->create();
+        // Existing sessions may already contain the old once-per-session marker.
+        $this->withSession(['offered_live_gigs' => [$first->id, $second->id]]);
+        foreach (['home', 'home', 'cardapio.index', 'privacy', 'terms', 'login', 'register', 'password.request'] as $route) {
+            $this->get(route($route))->assertOk()->assertSee(self::MODAL, false)->assertSee('Temos 2 eventos simultâneos.');
+        }
+        $third = Gig::factory()->live()->paused()->create();
         $this->get(route('home'))->assertOk()->assertSee(self::MODAL, false)
             ->assertSee('Temos 3 eventos simultâneos.')->assertSee('Pausado');
 
+        $second->update(['is_live' => false]);
+        $third->update(['is_live' => false]);
+        $this->get(route('privacy'))->assertOk()->assertDontSee(self::MODAL, false);
         $this->assertDatabaseCount('participants', 0);
     }
 
@@ -47,9 +54,12 @@ class GuestEventPickerTest extends AppTest
 
         $this->get(route('home'))->assertSee($entry);
         $this->get($entry)->assertRedirect(route('login'))->assertSessionHas('url.intended', $entry);
+        $this->get(route('login'))->assertOk()->assertSee(self::MODAL, false)
+            ->assertDontSee('href="'.$entry.'"', false)->assertSee(route('gig.entry', $first));
         $this->post(route('login'), ['email' => $user->email, 'password' => 'guest-password'])->assertRedirect($entry);
         $this->get($entry)->assertOk()->assertSee($chosen->name)->assertSee('Senha do evento')
-            ->assertSee(route('gig.join', $chosen))->assertDontSee(route('gig.join', $first));
+            ->assertSee(self::MODAL, false)->assertSee(route('gig.join', $chosen))
+            ->assertDontSee('href="'.$entry.'"', false);
         $this->patch(route('gig.join', $chosen), ['guest_picker' => 1, 'password' => '1234'])
             ->assertRedirect($entry)->assertSessionHas('error');
         $this->assertDatabaseCount('participants', 0);
@@ -92,6 +102,10 @@ class GuestEventPickerTest extends AppTest
         $this->assertTrue($user->joined($chosen));
         $this->assertFalse($user->joined($first));
         $this->get(route('home'))->assertDontSee(self::MODAL, false);
+        $this->patch(route('gig.leave', $chosen))->assertRedirect();
+        foreach (['favorites.index', 'setlists.user', 'profile.show'] as $route) {
+            $this->get(route($route))->assertOk()->assertSee(self::MODAL, false);
+        }
     }
 
     /** @test */
@@ -109,16 +123,28 @@ class GuestEventPickerTest extends AppTest
     }
 
     /** @test */
-    public function venue_links_background_reads_and_admins_keep_their_existing_flow()
+    public function venue_landings_offer_all_choices_until_the_user_joins()
+    {
+        $first = Gig::factory()->live()->create();
+        $second = Gig::factory()->live()->create();
+        $home = route('home');
+        $venue = 'http://'.$first->venue->uid.'.quaseidolos.test/';
+        $this->get($venue)->assertOk()->assertSee(self::MODAL, false)->assertSee(route('gig.entry', $second));
+        $this->get($home, ['X-Requested-With' => 'XMLHttpRequest'])->assertDontSee(self::MODAL, false);
+        $this->signIn();
+        $this->get($venue)->assertOk()->assertSee(self::MODAL, false)->assertSee(route('gig.join', $second));
+        $this->assertDatabaseCount('participants', 0);
+    }
+
+    /** @test */
+    public function an_unjoined_admin_gets_the_picker_and_existing_feedback_is_preserved()
     {
         $first = Gig::factory()->live()->create();
         Gig::factory()->live()->create();
-        $home = route('home');
-        $this->get('http://'.$first->venue->uid.'.quaseidolos.test/')->assertDontSee(self::MODAL, false);
-        $this->get($home, ['X-Requested-With' => 'XMLHttpRequest'])->assertDontSee(self::MODAL, false);
-        $this->get($home)->assertSee(self::MODAL, false);
-        session()->forget('offered_live_gigs');
         $this->signIn($this->admin);
-        $this->get(route('home'))->assertOk()->assertDontSee(self::MODAL, false);
+        $this->withSession(['setlist-error' => 'Feedback'])->get(route('artists.index'))
+            ->assertOk()->assertSee(self::MODAL, false)->assertSee('id="setlist-error-modal"', false);
+        $this->patch(route('gig.join', $first), ['guest_picker' => 1])->assertRedirect();
+        $this->get(route('artists.index'))->assertOk()->assertDontSee(self::MODAL, false);
     }
 }

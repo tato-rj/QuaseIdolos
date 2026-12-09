@@ -8,6 +8,7 @@ use Illuminate\Pagination\{Paginator, LengthAwarePaginator};
 use Illuminate\Support\Collection;
 use Jenssegers\Agent\Agent;
 use App\Models\{Admin, Genre};
+use App\Support\GuestEventPicker;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -46,6 +47,10 @@ class AppServiceProvider extends ServiceProvider
     {
         Paginator::useBootstrap();
         Model::unguard();
+
+        \View::composer('layouts.app', function ($view) {
+            $view->with('guestLiveGigs', GuestEventPicker::choices(request()));
+        });
 
         \Blade::include('components.core.alert');
         \Blade::include('components.core.btn');
