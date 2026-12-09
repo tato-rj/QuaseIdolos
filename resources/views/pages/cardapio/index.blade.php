@@ -36,7 +36,7 @@
 
 @section('content')
 <div>
-	<section class="container">
+	<section class="container mt-4">
 		{{-- @pagetitle(['title' => __('views/cardapio.title.text'), 'highlight' => __('views/cardapio.title.highlight')]) --}}
 
 		<div id="cardapio-search" class="text-center">
