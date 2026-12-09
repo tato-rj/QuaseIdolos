@@ -2,11 +2,92 @@
 
 namespace Tests\Feature;
 
-use App\Models\{Gig, Participant, Set, Show, SongRequest};
+use App\Models\{Gig, Participant, Set, Show, SongRequest, User};
 use Tests\AppTest;
 
 class MultiEventTest extends AppTest
 {
+    /** @test */
+    public function switching_from_the_event_page_leaves_the_first_event_and_one_exit_returns_to_the_picker()
+    {
+        $first = Gig::factory()->live()->create(['name' => 'Calindra', 'set_limit' => 3]);
+        $second = Gig::factory()->live()->create(['name' => 'Boteco do Vidal']);
+        Set::new($first);
+        $select = route('gig.select');
+
+        foreach ([$this->signIn(), $this->admin] as $user) {
+            $this->actingAs($user);
+            $this->from($select)->patch(route('gig.join', $first), ['guest_picker' => 1])
+                ->assertRedirect(route('cardapio.index'));
+            $this->get($select)->assertSee(route('gig.leave', $first));
+            $entry = (new SongRequest)->add($user, $this->song, $first);
+            $entry->invite($this->superAdmin);
+
+            $this->from($select)->patch(route('gig.join', $second))->assertRedirect($select);
+            $this->get($select)->assertSee(route('gig.leave', $second))->assertSee(route('gig.join', $first));
+            $this->assertFalse($user->gig()->wherePivotNull('created_at')->whereKey($first->id)->exists());
+            $this->assertDatabaseMissing('song_requests', ['id' => $entry->id]);
+            $this->assertDatabaseMissing('invitations', ['song_request_id' => $entry->id]);
+            $this->assertEquals(0, $first->sets()->first()->queue);
+            $this->assertEquals(3, $first->sets()->first()->songs_left);
+
+            $this->from($select)->patch(route('gig.leave', $second))->assertRedirect($select);
+            foreach ([$select, route('cardapio.index'), route('home')] as $page)
+                $this->get($page)->assertOk()->assertSee('id="guest-live-gigs-modal"', false)->assertDontSee('id="gig-banner"', false);
+            $this->assertFalse($user->gig()->wherePivotNull('created_at')->exists());
+        }
+    }
+
+    /** @test */
+    public function a_failed_switch_keeps_the_current_event_and_its_queue()
+    {
+        $this->withExceptionHandling();
+        $user = $this->signIn($this->admin);
+        $first = Gig::factory()->live()->create(['set_limit' => 3]);
+        $second = Gig::factory()->live()->create(['password' => '0427']);
+        $this->patch(route('gig.join', $first), ['guest_picker' => 1])->assertRedirect(route('cardapio.index'));
+        Set::new($first);
+        $entry = (new SongRequest)->add($user, $this->song, $first);
+
+        $this->patch(route('gig.join', $second), ['guest_picker' => 1, 'password' => '1234'])
+            ->assertRedirect(route('gig.entry', $second))->assertSessionHas('error')
+            ->assertSessionHas('live_event.key', 'gig:'.$first->id);
+        $this->assertDatabaseHas('song_requests', ['id' => $entry->id]);
+        $this->assertEquals(1, $first->sets()->first()->queue);
+        $this->assertEquals([$first->id], $user->gig()->wherePivotNull('created_at')->pluck('gigs.id')->all());
+    }
+
+    /** @test */
+    public function an_explicit_exit_stays_outside_on_refresh_and_venue_landings_until_the_next_choice()
+    {
+        $user = $this->signIn($this->admin);
+        $elsewhere = Gig::factory()->live()->create();
+        $first = Gig::factory()->live()->create();
+        $second = Gig::factory()->live()->create();
+        $user->join($elsewhere);
+        session()->forget('live_event');
+        $this->get(route('home'))->assertOk()->assertSee('id="guest-live-gigs-modal"', false);
+        $this->patch(route('gig.join', $first), ['guest_picker' => 1])->assertRedirect(route('cardapio.index'));
+        $this->patch(route('gig.join', $second))->assertRedirect();
+        $this->patch(route('gig.leave', $second))->assertRedirect();
+        $this->get(route('gig.select'))->assertOk()->assertSee('id="guest-live-gigs-modal"', false);
+        $this->assertEquals([$elsewhere->id], $user->gig()->wherePivotNull('created_at')->pluck('gigs.id')->all());
+
+        $outside = session('live_event');
+        // Even a stale session snapshot cannot override this browser's explicit exit.
+        $this->withSession(['live_event' => ['user_id' => $user->id, 'key' => 'gig:'.$elsewhere->id]])
+            ->withCookie('live_event', json_encode($outside));
+        $elsewhere->update(['is_live' => false, 'scheduled_for' => now()->subDays(2)]);
+        $first->update(['is_live' => false, 'scheduled_for' => now()->subDays(2)]);
+        foreach (['http://'.$second->venue->uid.'.quaseidolos.test/', route('cardapio.index'), route('cardapio.search')] as $page)
+            $this->get($page)->assertOk()->assertDontSee('id="gig-banner"', false);
+        $this->assertFalse($user->gig()->whereKey($second->id)->exists());
+        $this->get(route('setlists.admin'))->assertRedirect(route('gig.select', ['origin' => route('setlists.admin')]));
+        $this->patch(route('gig.join', $second), ['guest_picker' => 1])->assertRedirect(route('cardapio.index'))
+            ->assertSessionHas('live_event.key', 'gig:'.$second->id);
+        $this->assertTrue($user->gig()->whereKey($second->id)->exists());
+    }
+
     /** @test */
     public function an_old_guest_form_never_sends_its_song_to_a_different_event()
     {
@@ -30,7 +111,7 @@ class MultiEventTest extends AppTest
         $first = Gig::factory()->live()->create();
         $second = Gig::factory()->live()->create();
         $user->join($first);
-        $user->join($second);
+        $this->joinOnAnotherDevice($user, $second);
 
         foreach ([$first, $second, $first] as $index => $gig) {
             $this->post(route('song-requests.store', $this->song), [
@@ -118,7 +199,7 @@ class MultiEventTest extends AppTest
         $first = Gig::factory()->live()->create();
         $second = Gig::factory()->live()->create();
         $user->join($first);
-        $user->join($second);
+        $this->joinOnAnotherDevice($user, $second);
         foreach ([$first, $second, $first] as $event) {
             $this->withSession(['live_event' => ['user_id' => $user->id, 'key' => 'gig:'.$event->id]])
                 ->get(route('setlists.admin'))->assertOk()
@@ -165,7 +246,7 @@ class MultiEventTest extends AppTest
         $user->join($first);
         Set::new($first);
         $firstEntry = (new SongRequest)->add($user, $this->song, $first);
-        $user->join($second);
+        $this->joinOnAnotherDevice($user, $second);
         Set::new($second);
         $secondEntry = (new SongRequest)->add($user, $this->song, $second);
         $user->leave($first);
@@ -225,7 +306,7 @@ class MultiEventTest extends AppTest
         $first = Gig::factory()->live()->create();
         $second = Gig::factory()->live()->create();
         $user->join($first);
-        $user->join($second);
+        $this->joinOnAnotherDevice($user, $second);
 
         $this->getJson(route('setlists.table'), ['X-Live-Event' => 'gig:'.$first->id])
             ->assertOk()->assertSessionHas('live_event.key', 'gig:'.$second->id);
@@ -240,7 +321,7 @@ class MultiEventTest extends AppTest
         $first = Gig::factory()->live()->create();
         $second = Gig::factory()->live()->create();
         $user->join($first);
-        $user->join($second);
+        $this->joinOnAnotherDevice($user, $second);
         $this->withSession(['live_event' => ['user_id' => $user->id, 'key' => 'gig:'.$first->id]])
             ->withCookie('live_event', json_encode(['user_id' => $user->id, 'key' => 'gig:'.$second->id]))
             ->get(route('setlists.admin'))->assertOk()
@@ -254,10 +335,17 @@ class MultiEventTest extends AppTest
         $first = Gig::factory()->live()->create();
         $second = Gig::factory()->live()->create();
         $user->join($first);
-        $user->join($second);
+        $this->joinOnAnotherDevice($user, $second);
         cookie()->unqueue('live_event');
         $this->withCookie('live_event', json_encode(['user_id' => $user->id, 'key' => 'gig:'.$second->id]))
             ->get(route('setlists.table'), ['X-Requested-With' => 'XMLHttpRequest', 'X-Live-Event' => 'gig:'.$first->id])
             ->assertOk()->assertCookieMissing('live_event');
+    }
+
+    private function joinOnAnotherDevice(User $user, Gig $gig)
+    {
+        // A second browser has its own session and has never selected the first event.
+        session()->forget('live_event');
+        $user->join($gig);
     }
 }

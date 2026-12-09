@@ -8,6 +8,7 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens;
 use Illuminate\Support\Collection;
+use App\Support\LiveEventContext;
 use App\Models\Traits\{Searchable, Rateable, Locateable, Archiveable, HasAvatar, Sortable, Chateable};
 
 class User extends Authenticatable
@@ -252,14 +253,8 @@ class User extends Authenticatable
         $cancelled = [];
         $event = $this->withMembershipLock(function () use ($gig, $validate, &$cancelled) {
             $cancelled = [];
-            // Administrators can operate simultaneous events without removing
-            // their membership or requests from another event/device.
-            $leaving = $this->admin ? collect() : Participant::by($this)->unconfirmed()
-                ->where('gig_id', '!=', $gig->id)->pluck('gig_id');
-            if (! $this->admin)
-                $leaving = $leaving->merge($this->songRequests()->waiting()
-                    ->where('gig_id', '!=', $gig->id)->pluck('gig_id'));
-            $ids = $leaving->push($gig->id)->unique()->sort()->values();
+            $leaving = $this->gigsToLeave($gig);
+            $ids = $leaving->concat([$gig->id])->unique()->sort()->values();
             $locked = collect();
             foreach (Gig::whereIn('id', $ids)->orderBy('id')->get() as $candidate) {
                 $locked->put($candidate->id, $candidate->withSetlistLock(function ($fresh) { return $fresh; }));
@@ -269,13 +264,19 @@ class User extends Authenticatable
             if ($validate)
                 $validate($target);
 
-            if (! $this->admin) {
-                foreach ($locked as $previous) {
-                    if (! $previous->is($target))
-                        $cancelled = array_merge($cancelled, $this->cancelWaitingIn($previous));
+            foreach ($locked as $previous) {
+                if ($previous->is($target))
+                    continue;
+                if ($this->admin && ! Participant::in($previous)->by($this)->unconfirmed()->exists()) {
+                    // A competing switch may already have moved this browser out of the source.
+                    if ($previous->isLive() && ! Participant::in($target)->by($this)->unconfirmed()->exists())
+                        LiveEventContext::reject();
+                    continue;
                 }
-                Participant::by($this)->unconfirmed()->where('gig_id', '!=', $target->id)->delete();
+                $cancelled = array_merge($cancelled, $this->cancelWaitingIn($previous));
             }
+            if ($leaving->isNotEmpty())
+                Participant::by($this)->unconfirmed()->whereIn('gig_id', $leaving)->delete();
 
             // Attaching membership must not save a stale copy of the event itself.
             $this->gig()->syncWithoutDetaching([$target->id => ['created_at' => null]]);
@@ -284,10 +285,25 @@ class User extends Authenticatable
         });
         $this->liveGig = $event;
         if (auth()->id() == $this->id)
-            \App\Support\LiveEventContext::remember($this, $event);
+            LiveEventContext::remember($this, $event);
         $this->broadcastCancellations($cancelled);
 
         return $event;
+    }
+
+    private function gigsToLeave(EventModel $target): Collection
+    {
+        if ($this->admin) {
+            // A browser switch exits its selected gig. Other devices can have independent memberships.
+            $key = $this->is(auth()->user()) ? LiveEventContext::selectedKey($this) : null;
+            if (preg_match('/^gig:([1-9][0-9]*)$/', $key ?? '', $match) && $match[1] != $target->id)
+                return collect([(int) $match[1]]);
+
+            return collect();
+        }
+
+        return Participant::by($this)->unconfirmed()->where('gig_id', '!=', $target->id)->pluck('gig_id')
+            ->merge($this->songRequests()->waiting()->where('gig_id', '!=', $target->id)->pluck('gig_id'));
     }
 
     public function leave(EventModel $gig)
@@ -302,6 +318,8 @@ class User extends Authenticatable
         });
         if ($this->liveGig && $this->liveGig->is($gig))
             $this->liveGig = null;
+        if (! $this->liveGig && $this->is(auth()->user()))
+            LiveEventContext::rememberExit($this);
         $this->broadcastCancellations($cancelled);
     }
 
@@ -342,7 +360,8 @@ class User extends Authenticatable
 
     public function tryToJoin($gigs)
     {
-        if (request()->attributes->get('live_event_pinned') || $this->liveGig || $this->banned())
+        if (request()->attributes->get('live_event_pinned') || request()->attributes->get('live_event_left')
+            || $this->liveGig || $this->banned())
             return null;
 
         if ($gigs->count() == 1 && $gigs->first()->isLive()){

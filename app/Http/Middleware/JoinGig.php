@@ -34,6 +34,13 @@ class JoinGig
             if ($gigs->isEmpty())
                 return $next($request);
 
+            if ($request->attributes->get('live_event_left')) {
+                if ($request->routeIs('cardapio.index', 'favorites.index'))
+                    return $next($request);
+
+                return redirect()->route('gig.select', ['origin' => $this->getOrigin($request)]);
+            }
+
             $modal = auth()->user()->tryToJoin($gigs);
 
             if ($gigs->count() == 1 && $gigs->first()->password()->required()) {

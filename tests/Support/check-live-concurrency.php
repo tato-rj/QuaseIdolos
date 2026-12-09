@@ -28,6 +28,7 @@ use App\Exceptions\SetlistException;
 use App\Http\Controllers\{GigsController, SongRequestsController};
 use App\Http\Requests\SongRequestForm;
 use App\Models\{Admin, Gig, Set, Song, SongRequest, User};
+use App\Support\LiveEventContext;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\{Artisan, DB, Event};
 use Symfony\Component\Process\Process;
@@ -58,6 +59,8 @@ if (($argv[1] ?? '') === 'worker') {
             $controller->store($request, $song, $form);
         } elseif ($action === 'join') {
             $gig = Gig::findOrFail($songId);
+            if ($entryId !== '0')
+                LiveEventContext::remember(auth()->user(), Gig::findOrFail($entryId));
             file_put_contents($ready, 'ready');
             auth()->user()->join($gig);
         } elseif ($action === 'resize') {
@@ -255,6 +258,21 @@ concurrent($first, [
 if ($guest->gig()->wherePivotNull('created_at')->count() !== 1)
     throw new RuntimeException('Concurrent joins left multiple active guest memberships.');
 echo "join: competing selections leave exactly one active guest membership\n";
+
+$switchingAdmin = Admin::factory()->create()->user;
+$third = Gig::factory()->live()->create();
+$switchingAdmin->join($first);
+$entry = (new SongRequest)->add($switchingAdmin, $song, $first);
+$results = concurrent($first, [
+    ['join', (string) $switchingAdmin->id, (string) $second->id, (string) $first->id],
+    ['join', (string) $switchingAdmin->id, (string) $third->id, (string) $first->id],
+]);
+sort($results);
+if ($results !== ['accepted', 'limited'] || $switchingAdmin->gig()->wherePivotNull('created_at')->count() !== 1
+    || $switchingAdmin->gig()->whereKey($first->id)->exists() || SongRequest::find($entry->id)
+    || $first->sets()->first()->queue != 0 || $first->sets()->first()->songs_left != 3)
+    throw new RuntimeException('Competing admin switches retained a previous event or lost a queue slot.');
+echo "admin switch: two switches from one event leave one membership and return its slot once\n";
 
 $admin->join($first);
 $admin->join($second);

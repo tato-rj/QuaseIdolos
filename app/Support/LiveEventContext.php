@@ -6,6 +6,8 @@ use App\Models\{EventModel, User};
 
 class LiveEventContext
 {
+    public const OUTSIDE = 'outside';
+
     public static function reject(): void
     {
         if (request()->ajax() || request()->expectsJson())
@@ -31,7 +33,7 @@ class LiveEventContext
         return $events->live()->whereKey($matches[2])->first();
     }
 
-    public static function selected(User $user): ?EventModel
+    public static function selectedKey(User $user): ?string
     {
         // Laravel saves the whole session after each request. A late background
         // response can overwrite its old selection, so prefer the browser's
@@ -39,13 +41,23 @@ class LiveEventContext
         $cookie = request()->cookie('live_event');
         $selection = is_string($cookie) ? json_decode($cookie, true) : session('live_event', []);
 
-        return ($selection['user_id'] ?? null) == $user->id
-            ? static::resolve($user, $selection['key'] ?? '') : null;
+        return ($selection['user_id'] ?? null) == $user->id ? ($selection['key'] ?? null) : null;
     }
 
     public static function remember(User $user, ?EventModel $event): void
     {
-        $selection = ['user_id' => $user->id, 'key' => static::key($event)];
+        $key = $event === null && static::selectedKey($user) === self::OUTSIDE ? self::OUTSIDE : static::key($event);
+        static::store($user, $key);
+    }
+
+    public static function rememberExit(User $user): void
+    {
+        static::store($user, self::OUTSIDE);
+    }
+
+    private static function store(User $user, string $key): void
+    {
+        $selection = ['user_id' => $user->id, 'key' => $key];
         session(['live_event' => $selection]);
         $cookie = json_encode($selection);
         if (request()->cookie('live_event') !== $cookie)

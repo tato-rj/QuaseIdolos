@@ -41,9 +41,20 @@ class LiveGig
                 return $next($request);
             }
 
-            $user->liveGig = LiveEventContext::selected($user);
+            $key = LiveEventContext::selectedKey($user);
+            if ($key === LiveEventContext::OUTSIDE) {
+                $user->liveGig = null;
+                $request->attributes->set('live_event_left', true);
+                return $next($request);
+            }
+
+            $user->liveGig = LiveEventContext::resolve($user, $key ?? '');
             if (! $user->liveGig) {
                 $user->checkLiveGig();
+                // With several live events, a new admin browser must choose its own
+                // event before a switch can remove a membership used on another device.
+                if ($user->admin && $user->liveGig && Gig::live()->where('id', '!=', $user->liveGig->id)->exists())
+                    $user->liveGig = null;
                 if (! $user->liveGig)
                     $user->checkLiveShow();
             }

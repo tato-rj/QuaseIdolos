@@ -107,7 +107,6 @@ class GigsController extends Controller
     {
         auth()->user()->leave($gig);
         $request->session()->forget('guest_event_entry');
-        LiveEventContext::remember(auth()->user(), auth()->user()->liveGig);
         
         return back()->with('success', 'Você não está mais participando desse evento');
     }
