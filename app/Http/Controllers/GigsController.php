@@ -6,6 +6,7 @@ use App\Models\{Gig, Venue, Participant, Admin, Show, Song, Set};
 use Illuminate\Http\Request;
 use App\Events\GigFinished;
 use App\Exceptions\SetlistException;
+use App\Support\GuestEventPicker;
 use App\Support\LiveEventContext;
 use Illuminate\Auth\Access\AuthorizationException;
 
@@ -53,10 +54,13 @@ class GigsController extends Controller
         return view('pages.gigs.join.index', compact('gigs'));
     }
 
-    public function entry(Gig $gig)
+    public function entry(Request $request, Gig $gig)
     {
         $user = auth()->user();
-        $this->checkPickerVisibility($gig);
+        abort_unless(GuestEventPicker::visibleTo($user, $gig), 404);
+
+        if (GuestEventPicker::completeLoginSelection($request, $gig))
+            return redirect()->route('cardapio.index')->with('modal', 'pages.gigs.welcome.modal');
 
         if ($user->liveGig && $user->liveGig->is($gig))
             return redirect()->route('cardapio.index');
@@ -77,7 +81,7 @@ class GigsController extends Controller
         try {
             $request->user()->join($gig, function ($event) use ($fromPicker) {
                 if ($fromPicker)
-                    $this->checkPickerVisibility($event);
+                    abort_unless(GuestEventPicker::visibleTo(auth()->user(), $event), 404);
                 if (! $event->isLive() || $event->isPaused())
                     LiveEventContext::reject();
                 $this->authorize('join', $event);
@@ -89,6 +93,8 @@ class GigsController extends Controller
             return redirect()->route('gig.entry', $gig)->with('error', $exception->getMessage());
         }
 
+        $request->session()->forget('guest_event_entry');
+
         if ($fromPicker)
             return redirect()->route('cardapio.index')->with('modal', 'pages.gigs.welcome.modal');
 
@@ -97,15 +103,10 @@ class GigsController extends Controller
         return $redirect->with('modal', 'pages.gigs.welcome.modal');
     }
 
-    private function checkPickerVisibility(Gig $gig)
-    {
-        $user = auth()->user();
-        abort_if($gig->sandbox() && ! $user->admin && ! $user->isTester(), 404);
-    }
-
     public function leave(Request $request, Gig $gig)
     {
         auth()->user()->leave($gig);
+        $request->session()->forget('guest_event_entry');
         LiveEventContext::remember(auth()->user(), auth()->user()->liveGig);
         
         return back()->with('success', 'Você não está mais participando desse evento');

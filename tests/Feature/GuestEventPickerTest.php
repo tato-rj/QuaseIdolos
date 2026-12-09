@@ -110,6 +110,69 @@ class GuestEventPickerTest extends AppTest
     }
 
     /** @test */
+    public function the_authenticated_return_to_the_selected_entry_finishes_login_and_registration()
+    {
+        $this->withExceptionHandling();
+        // Exercise the entry URL itself when authentication uses its standard intended redirect.
+        $this->withoutMiddleware(\App\Http\Middleware\JoinSelectedGigAfterLogin::class);
+        $other = Gig::factory()->live()->create();
+        $chosen = Gig::factory()->live()->create(['name' => 'Calindra']);
+        $entry = route('gig.entry', $chosen);
+        $user = User::factory()->create(['password' => bcrypt('guest-password')]);
+
+        foreach (['login', 'register'] as $action) {
+            $this->get($entry.'?source=event')->assertRedirect(route('login'));
+            $this->get(route($action))->assertOk()->assertSee($chosen->name)->assertDontSee(self::MODAL, false);
+            $response = $this->post(route($action), [
+                'name' => 'Guest Singer', 'email' => $action === 'login' ? $user->email : 'new@example.test',
+                'password' => 'guest-password', 'password_confirmation' => 'guest-password',
+            ]);
+            $response->assertRedirect($entry);
+            $this->get(route('gig.entry', $other))->assertOk();
+            $this->assertDatabaseMissing('participants', ['user_id' => auth()->id(), 'gig_id' => $other->id]);
+            $this->get($entry)->assertRedirect(route('cardapio.index'))->assertSessionMissing('guest_event_entry');
+            $this->get(route('cardapio.index'))->assertOk()->assertSee($chosen->name)
+                ->assertSee('id="gig-banner"', false)->assertDontSee(self::MODAL, false);
+            $this->assertDatabaseHas('participants', ['gig_id' => $chosen->id, 'user_id' => auth()->id()]);
+            $this->post(route('logout'));
+        }
+        $this->assertDatabaseCount('participants', 2);
+    }
+
+    /** @test */
+    public function a_saved_choice_rechecks_the_event_password_on_the_authenticated_return()
+    {
+        $this->withExceptionHandling();
+        $this->withoutMiddleware(\App\Http\Middleware\JoinSelectedGigAfterLogin::class);
+        Gig::factory()->live()->create();
+        $chosen = Gig::factory()->live()->create();
+        $entry = route('gig.entry', $chosen);
+        $user = User::factory()->create(['password' => bcrypt('0427')]);
+        $this->get($entry)->assertRedirect(route('login'));
+        $this->post(route('login'), ['email' => $user->email, 'password' => '0427'])->assertRedirect($entry);
+
+        $chosen->update(['password' => '0427']);
+        $this->get($entry.'?password=0427')->assertOk()->assertSee('Senha do evento')
+            ->assertSessionMissing('guest_event_entry');
+        $this->assertDatabaseCount('participants', 0);
+    }
+
+    /** @test */
+    public function a_selected_event_uses_the_signed_in_accounts_entry_permissions()
+    {
+        $this->withExceptionHandling();
+        Gig::factory()->live()->create();
+        $chosen = Gig::factory()->live()->create();
+        $user = User::factory()->create(['password' => bcrypt('guest-password')]);
+        $entry = route('gig.entry', $chosen);
+        $this->get($entry)->assertRedirect(route('login'));
+        $chosen->update(['is_private' => true]);
+        $this->post(route('login'), ['email' => $user->email, 'password' => 'guest-password'])
+            ->assertRedirect(route('cardapio.index'));
+        $this->assertDatabaseHas('participants', ['gig_id' => $chosen->id, 'user_id' => $user->id]);
+    }
+
+    /** @test */
     public function a_new_account_joins_the_event_chosen_before_registration()
     {
         $this->withExceptionHandling();
