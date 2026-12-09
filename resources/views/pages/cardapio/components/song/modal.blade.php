@@ -1,6 +1,6 @@
 @modal([
 	'size' => 'lg', 
-	'id' => 'song-'.$song->id.'-modal', 
+	'id' => (($recommended ?? 'no') === 'yes' ? 'recommended-song-' : 'song-').$song->id.'-modal',
 	'class' => 'cardapio-song', 
 	'data' => ['url' => route('cardapio.modal', $song)]
 ])

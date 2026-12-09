@@ -8,7 +8,7 @@ trait Cardapio
 {
 	public function scopeCardapio($query, Request $request)
 	{
-        if ($request->has('input')) {
+        if ($request->filled('input')) {
             return $query->search($request->input);
         } elseif ($request->has('artista')) {
 			return $query->byArtist($request->artista);

@@ -29,11 +29,7 @@
        <a class="nav-link bg-secondary rounded-pill px-4 py-1 mb-3" href="{{route('ratings.user')}}">@lang('views/header.my-ratings')</a>
        @endif
 
-       <a class="nav-link bg-outline-secondary rounded-pill px-4 py-1 mb-3" onclick="event.preventDefault(); document.getElementById('logout-form').submit();" href="">
-      <form id="logout-form" action="{{ route('logout') }}" method="POST" style="display: none;">
-        @csrf
-      </form>@fa(['icon' => 'sign-out-alt'])@lang('views/header.logout')
-      </a>
+      @include('layouts.menu.components.logout')
     </div>
   </div>
 </div>

@@ -125,6 +125,7 @@ Route::middleware('auth')->group(function() {
 
         Route::group(['domain' => config('app.short_url')], function() {
             Route::get('entrar', 'GigsController@select')->name('select');
+            Route::get('entrar/{gig}', 'GigsController@entry')->name('entry');
             
             Route::patch('entrar/{gig}', 'GigsController@join')->name('join');
 

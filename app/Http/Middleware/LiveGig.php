@@ -4,7 +4,7 @@ namespace App\Http\Middleware;
 
 use Closure;
 use Illuminate\Http\Request;
-use App\Models\{Gig, Venue};
+use App\Models\Gig;
 use App\Support\LiveEventContext;
 
 class LiveGig
@@ -18,8 +18,9 @@ class LiveGig
      */
     public function handle(Request $request, Closure $next)
     {
-        if (auth()->check()) {
-            $user = auth()->user();
+        $user = $request->user();
+        $ready = null;
+        if ($user) {
             $user->loadMissing('admin');
 
             // Background requests and forms belong to the page that issued them,
@@ -54,11 +55,25 @@ class LiveGig
 
             // Preserve the existing single-event entry flow for unjoined users.
             // An existing selection is never replaced by this fallback.
-            if (! $user->liveGig && ! $request->ajax())
-                $user->tryToJoin(Gig::inSubdomain()->ready()->get());
+            $pickerEntry = $request->routeIs('gig.entry') || ($request->routeIs('gig.join') && $request->boolean('guest_picker'));
+            if (! $user->liveGig && ! $request->ajax() && ! $pickerEntry) {
+                $ready = Gig::inSubdomain()->ready()->get();
+                $user->tryToJoin($ready);
+            }
 
             if ($request->isMethod('GET') && ! $request->ajax())
                 LiveEventContext::remember($user, $user->liveGig);
+        }
+
+        if ((! $user || (! $user->admin && ! $user->liveGig))
+            && $request->isMethod('GET') && ! $request->ajax() && ! $request->expectsJson()
+            && $request->routeIs('home', 'cardapio.index', 'about', 'reservas', 'calendar.index')) {
+            $liveGigs = $ready !== null
+                ? $ready->where('is_live', true)
+                : Gig::inSubdomain()->public()->ready()->live()->get(['id', 'name', 'venue_id', 'is_paused']);
+            if ($liveGigs->count() > 1) {
+                $request->attributes->set('guest_live_gigs', $liveGigs);
+            }
         }
 
         return $next($request);

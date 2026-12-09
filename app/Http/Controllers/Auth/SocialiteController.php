@@ -25,13 +25,20 @@ class SocialiteController extends Controller
         try {
             $socialUser = Socialite::driver($driver)->stateless()->user();
 
-            if ($socialAccount = SocialAccount::bySocialId($socialUser->getId())->first())          
-                return $this->existingSocialAccount($socialAccount, $socialUser);
+            if ($socialAccount = SocialAccount::bySocialId($socialUser->getId())->first()) {
+                $this->existingSocialAccount($socialAccount, $socialUser);
+            } elseif ($user = User::byEmail($socialUser->getEmail())->first()) {
+                $this->newSocialAccount($driver, $user, $socialUser);
+            } else {
+                $this->newUser($driver, $socialUser);
+            }
 
-            if ($user = User::byEmail($socialUser->getEmail())->first())
-                return $this->newSocialAccount($driver, $user, $socialUser);
+            $intended = session('url.intended', '');
+            $gigId = basename($intended);
+            if (ctype_digit($gigId) && $intended === route('gig.entry', $gigId))
+                return redirect()->intended();
 
-            return $this->newUser($driver, $socialUser);            
+            return redirect()->route('home');
         } catch (\Exception $e) {
             bugreport($e);
             throwValidationException('Não conseguimos entrar com o ' . $driver . ', por favor tente novamente.');
@@ -53,8 +60,6 @@ class SocialiteController extends Controller
             $socialAccount->user->update(['avatar_url' => $this->saveLargeAvatar($socialUser->getAvatar())]);
 
         \Auth::login($socialAccount->user, $remember = true);
-
-        return redirect(route('home'));
     }
 
     public function newSocialAccount($driver, $user, $socialUser)
@@ -70,8 +75,6 @@ class SocialiteController extends Controller
             $user->update(['avatar_url' => $this->saveLargeAvatar($socialUser->getAvatar())]);
 
         \Auth::login($user, $remember = true);
-
-        return redirect(route('home'));   
     }
 
     public function newUser($driver, $socialUser)
@@ -92,8 +95,6 @@ class SocialiteController extends Controller
         $user->guessGender();
 
         \Auth::login($user, $remember = true);
-
-        return redirect(route('home'));
     }
 
     public function saveLargeAvatar($image)

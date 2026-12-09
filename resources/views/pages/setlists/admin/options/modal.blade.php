@@ -2,6 +2,10 @@
 
 @modal(['title' => 'Opções','id' => 'screens-modal', 'size' => 'sm'])
 
+@if(auth()->user()->admin->isSuperAdmin())
+@include('pages.gigs.pause-control')
+@endif
+
 <a href="" data-bs-toggle="modal" data-bs-target="#edit-gig-{{$gig->id}}-modal" class="btn btn-secondary mb-2 w-100">@fa(['icon' => 'clipboard-list'])Editar evento</a>
 
 @include('pages.gigs.modals.edit', ['pausable' => true])

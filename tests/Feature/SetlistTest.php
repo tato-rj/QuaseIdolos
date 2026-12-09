@@ -28,6 +28,35 @@ class SetlistTest extends AppTest
     }
 
     /** @test */
+    public function super_admins_can_pause_and_resume_the_event_from_setlist_options()
+    {
+        $this->signIn($this->superAdmin)->join($this->gig);
+        $setlist = route('setlists.admin');
+        $action = route('gig.pause', $this->gig);
+
+        foreach (['Pausar evento' => true, 'Retomar evento' => false] as $label => $pausedAfterSubmit) {
+            $page = $this->get($setlist)->assertOk();
+            $document = new \DOMDocument;
+            $document->loadHTML($page->getContent(), LIBXML_NOERROR | LIBXML_NOWARNING);
+            $xpath = new \DOMXPath($document);
+
+            // The edit modal is nested in Opções until the browser moves both to the page body.
+            $forms = $xpath->query('//form[@action="'.$action.'"][ancestor::*[@id][1]/@id="screens-modal"]');
+            $this->assertCount(1, $forms);
+            $form = $forms->item(0);
+            $this->assertSame('POST', strtoupper($form->getAttribute('method')));
+            $this->assertSame($label, $xpath->evaluate('string(.//button/@aria-label)', $form));
+            $this->assertSame($pausedAfterSubmit ? 'Ao vivo!' : 'Pausado', $xpath->evaluate('normalize-space(../h6)', $form));
+            $token = $xpath->evaluate('string(.//input[@name="_token"]/@value)', $form);
+            $this->assertSame(csrf_token(), $token);
+
+            $this->from($setlist)->post($form->getAttribute('action'), ['_token' => $token])
+                ->assertRedirect($setlist);
+            $this->assertSame($pausedAfterSubmit, $this->gig->fresh()->isPaused());
+        }
+    }
+
+    /** @test */
     public function only_admins_can_see_songs_in_the_setlist()
     {
         $this->expectException('Illuminate\Auth\Access\AuthorizationException');

@@ -182,7 +182,7 @@ a {
             @auth
                 @include('pages.gigs.banner')
 
-                @if(auth()->user()->invitations()->unconfirmed()->exists())
+                @if($hasInvitations = auth()->user()->invitations()->unconfirmed()->exists())
                 @include('pages.participants.modals.confirm')
                 @endif
         
@@ -216,6 +216,8 @@ a {
             @if($modal = session('modal'))
             @include($modal)
             @php(session()->forget('modal'))
+            @elseif(empty($hasInvitations) && ! session('invite-confirmed') && ! session('setlist-error') && ($guestLiveGigs = request()->attributes->get('guest_live_gigs')))
+            @include('pages.gigs.modals.guest-picker')
             @endif
 
             @unless(auth()->check())
@@ -303,34 +305,6 @@ $('.table-container select[name="order_by"]').on('change', function() {
 
 <script type="text/javascript">
 
-function enableScroll()
-{
-    // $('ul.pagination').parent().hide();
-
-    $('.artists-container').jscroll({
-        loadingHtml: '<div class="text-center"><div class="spinner-border opacity-4 text-white"></div></div>',
-        autoTrigger: true,
-        padding: 0,
-        nextSelector: '.pagination li.active + li a',
-        contentSelector: '.artists-container',
-        callback: function() {
-            $('ul.pagination').parent().remove();
-        }
-    });
-
-    $('.results-container').jscroll({
-        loadingHtml: '<div class="text-center"><div class="spinner-border opacity-4 text-white"></div></div>',
-        autoTrigger: true,
-        padding: 0,
-        debug: true,
-        nextSelector: '.pagination li.active + li a',
-        contentSelector: '.results-container',
-        callback: function() {
-            $('ul.pagination').parent().remove();
-        }
-    });
-}
-
 const searchRequests = new Map();
 
 function cancelSearch(targetId)
@@ -342,30 +316,9 @@ function cancelSearch(targetId)
     }
 }
 
-function clearResults(container = null)
-{
-    if (container) {
-        cancelSearch(container);
-    } else {
-        searchRequests.forEach(function(state, targetId) { cancelSearch(targetId); });
-    }
-
-    if (container) {
-        $(container).html('');
-    } else {
-        $('#results').html('');
-        $('#change-results').html('');
-        $('.artists-container').show();
-    }
-
-    url([]);
-    $('input[name="search"]').val('');
-}
-
 function showResults(targetId, data)
 {
-    $(targetId).parent().find('.artists-container').hide();
-    $(targetId).html(data);
+    $(targetId).html(data).triggerHandler('search:updated');
 }
 
 function search(targetId, url, table, paginate, input)
@@ -379,7 +332,6 @@ function search(targetId, url, table, paginate, input)
                 return;
 
             showResults(targetId, response.data);
-            enableScroll();
          })
          .catch(function(error) {
             log(error);
@@ -387,17 +339,17 @@ function search(targetId, url, table, paginate, input)
 }
 
 $(document).ready(function() {
-    $(document).on('keyup', 'input[name="search"]', function() {
+    $(document).on('input', 'input[name="search"]', function() {
         const $input = $(this);
-        const input = $input.val();
+        const input = $input.val().trim();
         const targetId = $input.data('target');
         cancelSearch(targetId);
-        url(['input', input]);
+        if (targetId === '#results')
+            url(input.length ? ['input', input] : []);
 
-        if (input.length == 0) {
-            clearResults();
-            $('.artists-container').show();
-        } else if (input.length >= 3) {
+        if (input.length < 3) {
+            showResults(targetId, '');
+        } else {
             if (! searchRequests.has(targetId))
                 searchRequests.set(targetId, {request: new LatestRequest(axios), timer: null});
 
@@ -408,13 +360,13 @@ $(document).ready(function() {
     });
 });
 
-$(document).on('click', '#clear-results', function() {
-    clearResults();
+$(document).on('click', '#cardapio-search .search-clear, #results #clear-results', function() {
+    $('#cardapio-search input[name="search"]').val('').trigger('input').trigger('focus');
 });
 
 $(document).on('hidden.bs.modal', '.song-request-modal', function (e) {
     $(this).find('input[name="search"]').each(function() {
-        clearResults($(this).data('target'));
+        $(this).val('').trigger('input');
     });
 });
 </script>

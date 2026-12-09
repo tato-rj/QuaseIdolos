@@ -5,7 +5,9 @@ namespace App\Http\Controllers;
 use App\Models\{Gig, Venue, Participant, Admin, Show, Song, Set};
 use Illuminate\Http\Request;
 use App\Events\GigFinished;
+use App\Exceptions\SetlistException;
 use App\Support\LiveEventContext;
+use Illuminate\Auth\Access\AuthorizationException;
 
 class GigsController extends Controller
 {
@@ -51,25 +53,54 @@ class GigsController extends Controller
         return view('pages.gigs.join.index', compact('gigs'));
     }
 
+    public function entry(Gig $gig)
+    {
+        $user = auth()->user();
+        $this->checkPickerVisibility($gig);
+
+        if ($user->liveGig && $user->liveGig->is($gig))
+            return redirect()->route('cardapio.index');
+
+        return view('pages.gigs.join.entry', compact('gig'));
+    }
+
     public function join(Request $request, Gig $gig)
     {
-        if (! $gig->isLive())
-            return back()->with('error', 'Esse evento não está aberto');
+        $fromPicker = $request->boolean('guest_picker');
+        if (! $gig->isLive() || $gig->isPaused()) {
+            if ($fromPicker)
+                return redirect()->route('gig.entry', $gig);
 
-        if ($gig->isPaused())
-            return back()->with('error', 'Esse evento volta daqui a pouco');
+            return back()->with('error', $gig->isLive() ? 'Esse evento volta daqui a pouco' : 'Esse evento não está aberto');
+        }
 
-        $this->authorize('join', $gig);
+        try {
+            $request->user()->join($gig, function ($event) use ($fromPicker) {
+                if ($fromPicker)
+                    $this->checkPickerVisibility($event);
+                if (! $event->isLive() || $event->isPaused())
+                    LiveEventContext::reject();
+                $this->authorize('join', $event);
+            });
+        } catch (AuthorizationException | SetlistException $exception) {
+            if (! $fromPicker)
+                throw $exception;
 
-        $gig = auth()->user()->join($gig, function ($event) {
-            if (! $event->isLive() || $event->isPaused())
-                LiveEventContext::reject();
-            $this->authorize('join', $event);
-        });
+            return redirect()->route('gig.entry', $gig)->with('error', $exception->getMessage());
+        }
+
+        if ($fromPicker)
+            return redirect()->route('cardapio.index')->with('modal', 'pages.gigs.welcome.modal');
 
         $redirect = session()->has('origin') ? redirect(session('origin')) : back();
         
         return $redirect->with('modal', 'pages.gigs.welcome.modal');
+    }
+
+    private function checkPickerVisibility(Gig $gig)
+    {
+        $user = auth()->user();
+        abort_if($gig->sandbox() && ! $user->admin && ! $user->isTester(), 404);
     }
 
     public function leave(Request $request, Gig $gig)

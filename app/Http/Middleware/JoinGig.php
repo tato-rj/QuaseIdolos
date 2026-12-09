@@ -21,7 +21,7 @@ class JoinGig
      */
     public function handle(Request $request, Closure $next)
     {
-        if ($request->attributes->get('live_event_pinned'))
+        if ($request->attributes->get('live_event_pinned') || $request->attributes->has('guest_live_gigs'))
             return $next($request);
 
         session()->forget('origin');

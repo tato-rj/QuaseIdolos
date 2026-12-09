@@ -8,6 +8,30 @@ use App\Models\{User, SongRequest, Song, Gig, Favorite, Rating, SocialAccount, S
 class UserTest extends AppTest
 {
     /** @test */
+    public function users_and_admins_can_sign_out_from_the_menu()
+    {
+        foreach ([User::factory()->create(), $this->admin] as $user) {
+            $this->signIn($user);
+            $page = $this->get(route('home'))->assertOk();
+            $document = new \DOMDocument;
+            $document->loadHTML($page->getContent(), LIBXML_NOERROR | LIBXML_NOWARNING);
+            $xpath = new \DOMXPath($document);
+            $forms = $xpath->query('//*[@id="offcanvasUserMenu"]//form[.//button[@type="submit" and normalize-space(.)="Sair"]]');
+            $this->assertCount(1, $forms);
+
+            $form = $forms->item(0);
+            $this->assertSame('post', strtolower($form->getAttribute('method')));
+            $this->assertSame('/logout', $form->getAttribute('action'));
+            $token = $xpath->evaluate('string(.//input[@name="_token"]/@value)', $form);
+            $this->assertSame(csrf_token(), $token);
+
+            $this->post($form->getAttribute('action'), ['_token' => $token])
+                ->assertRedirect(route('home'));
+            $this->assertGuest();
+        }
+    }
+
+    /** @test */
     public function admins_can_change_user_password_without_confirming_the_old_one()
     {
         $this->signIn($this->superAdmin);

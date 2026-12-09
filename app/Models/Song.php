@@ -99,15 +99,12 @@ class Song extends BaseModel
 
     public function scopeTop($query, $count = null)
     {
-        if (local())
-            return $query->whereNotNull('spotify_id')->take($count);
-        
         return $query->orderBy('song_requests_count', 'desc')->take($count);
     }
 
     public function scopeShouldShow($query)
     {
-        if (auth()->check() && auth()->user()->liveGig) {
+        if (auth()->check() && auth()->user()->liveGig instanceof Gig) {
             return $query->whereNotIn('id', auth()->user()->liveGig->unknown_songs);
         } else {
             return $query;

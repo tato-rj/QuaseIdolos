@@ -1,4 +1,4 @@
-<div class="artists-container" style="display: {{$songs->count() ? 'none' : 'block'}}">
+<div class="artists-container">
 	<div class="d-center flex-wrap"> 
 		@foreach($artists as $artist)
 		<a href="{{route('cardapio.index', ['artista' => $artist])}}" class="link-none">

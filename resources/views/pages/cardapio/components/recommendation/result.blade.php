@@ -9,7 +9,7 @@
 
 	<p class="mb-2 opacity-6">Topa cantar essa música?</p>
 
-	<button id="recommendation-choose" data-bs-toggle="modal" data-bs-target="#song-{{$song->id}}-modal" class="btn btn-secondary">@fa(['icon' => 'guitar'])Sim, vambora!</button>
+	<button id="recommendation-choose" data-bs-toggle="modal" data-bs-target="#recommended-song-{{$song->id}}-modal" class="btn btn-secondary">@fa(['icon' => 'guitar'])Sim, vambora!</button>
 
 	<div id="recommended-song-modal">
 		@include('pages.cardapio.components.song.modal', ['recommended' => 'yes'])
