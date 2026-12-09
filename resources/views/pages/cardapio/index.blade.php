@@ -37,7 +37,7 @@
 @section('content')
 <div>
 	<section class="container">
-		@pagetitle(['title' => __('views/cardapio.title.text'), 'highlight' => __('views/cardapio.title.highlight')])
+		{{-- @pagetitle(['title' => __('views/cardapio.title.text'), 'highlight' => __('views/cardapio.title.highlight')]) --}}
 
 		<div id="cardapio-search" class="text-center">
 			@searchbar([
