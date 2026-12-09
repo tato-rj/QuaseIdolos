@@ -89,7 +89,7 @@ return [
     |
     */
 
-    'middleware' => ['web', 'localization'],
+    'middleware' => ['web', 'localization', \App\Http\Middleware\JoinSelectedGigAfterLogin::class],
 
     /*
     |--------------------------------------------------------------------------

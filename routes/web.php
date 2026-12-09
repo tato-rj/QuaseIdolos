@@ -28,7 +28,8 @@ Route::withoutMiddleware('join-gig')->group(function() {
     Route::prefix('auth/{driver}')->group(function() {
         Route::get('redirect', 'Auth\SocialiteController@redirect')->name('socialite');
 
-        Route::get('callback', 'Auth\SocialiteController@callback')->name('socialite-callback');
+        Route::get('callback', 'Auth\SocialiteController@callback')
+            ->middleware(\App\Http\Middleware\JoinSelectedGigAfterLogin::class)->name('socialite-callback');
     });
 
     Route::prefix('cardapio')->name('cardapio.')->group(function() {

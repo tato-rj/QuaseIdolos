@@ -47,18 +47,18 @@ class GuestEventPickerTest extends AppTest
     public function signing_in_returns_to_the_chosen_event_and_requires_its_password()
     {
         $this->withExceptionHandling();
-        $first = Gig::factory()->live()->create();
+        Gig::factory()->live()->create();
         $chosen = Gig::factory()->live()->create(['name' => 'Evento escolhido', 'password' => '0427']);
-        $user = User::factory()->create(['password' => bcrypt('guest-password')]);
+        $user = User::factory()->create(['password' => bcrypt('0427')]);
         $entry = route('gig.entry', $chosen);
 
         $this->get(route('home'))->assertSee($entry);
         $this->get($entry)->assertRedirect(route('login'))->assertSessionHas('url.intended', $entry);
-        $this->get(route('login'))->assertOk()->assertSee(self::MODAL, false)
-            ->assertDontSee('href="'.$entry.'"', false)->assertSee(route('gig.entry', $first));
-        $this->post(route('login'), ['email' => $user->email, 'password' => 'guest-password'])->assertRedirect($entry);
+        $this->get(route('login'))->assertOk()->assertDontSee(self::MODAL, false)->assertSee($chosen->name);
+        $this->post(route('login'), ['email' => $user->email, 'password' => '0427', 'guest_event' => (string) $chosen->id])
+            ->assertRedirect($entry);
         $this->get($entry)->assertOk()->assertSee($chosen->name)->assertSee('Senha do evento')
-            ->assertSee(self::MODAL, false)->assertSee(route('gig.join', $chosen))
+            ->assertDontSee(self::MODAL, false)->assertSee(route('gig.join', $chosen))
             ->assertDontSee('href="'.$entry.'"', false);
         $this->patch(route('gig.join', $chosen), ['guest_picker' => 1, 'password' => '1234'])
             ->assertRedirect($entry)->assertSessionHas('error');
@@ -83,8 +83,93 @@ class GuestEventPickerTest extends AppTest
         Socialite::shouldReceive('driver->stateless->user')->once()->andReturn($providerUser);
 
         $this->get(route('gig.entry', $chosen))->assertRedirect(route('login'));
-        $this->get(route('socialite-callback', $account->social_provider))->assertRedirect(route('gig.entry', $chosen));
+        $this->get(route('socialite-callback', $account->social_provider))->assertRedirect(route('cardapio.index'));
         $this->assertAuthenticatedAs($account->user);
+        $this->assertDatabaseHas('participants', ['user_id' => $account->user_id, 'gig_id' => $chosen->id]);
+    }
+
+    /** @test */
+    public function an_existing_account_automatically_joins_its_choice_after_a_login_retry()
+    {
+        $this->withExceptionHandling();
+        Gig::factory()->live()->create();
+        $chosen = Gig::factory()->live()->create();
+        $user = User::factory()->create(['password' => bcrypt('guest-password')]);
+        $entry = route('gig.entry', $chosen);
+        $this->get($entry)->assertRedirect(route('login'));
+        $this->from(route('login'))->post(route('login'), ['email' => $user->email, 'password' => 'wrong-password'])
+            ->assertSessionHasErrors()->assertSessionHas('url.intended', $entry);
+        $this->get(route('login'))->assertOk()->assertDontSee(self::MODAL, false);
+        $this->assertDatabaseCount('participants', 0);
+        $this->post(route('login'), ['email' => $user->email, 'password' => 'guest-password'])
+            ->assertRedirect(route('cardapio.index'))->assertSessionMissing('url.intended')
+            ->assertSessionHas('live_event.key', 'gig:'.$chosen->id);
+        $this->get(route('cardapio.index'))->assertOk()->assertSee('gig-welcome-modal')->assertDontSee(self::MODAL, false);
+        $this->assertDatabaseHas('participants', ['user_id' => $user->id, 'gig_id' => $chosen->id]);
+        $this->assertDatabaseCount('participants', 1);
+    }
+
+    /** @test */
+    public function a_new_account_joins_the_event_chosen_before_registration()
+    {
+        $this->withExceptionHandling();
+        Gig::factory()->live()->create();
+        $chosen = Gig::factory()->live()->create(['name' => 'Noite de Karaokê']);
+        $this->get(route('gig.entry', $chosen))->assertRedirect(route('login'));
+        foreach (['login', 'register'] as $route) {
+            $this->get(route($route))->assertOk()->assertDontSee(self::MODAL, false)->assertSee($chosen->name);
+        }
+        $this->from(route('register'))->post(route('register'), ['name' => 'Guest Singer'])
+            ->assertSessionHasErrors()->assertSessionHas('url.intended', route('gig.entry', $chosen));
+        $this->post(route('register'), [
+            'name' => 'Guest Singer', 'email' => 'singer@example.test',
+            'password' => 'guest-password', 'password_confirmation' => 'guest-password',
+            'guest_event' => (string) $chosen->id,
+        ])->assertRedirect(route('cardapio.index'))->assertSessionHas('live_event.key', 'gig:'.$chosen->id);
+        $this->assertDatabaseHas('participants', ['user_id' => auth()->id(), 'gig_id' => $chosen->id]);
+        $this->assertDatabaseCount('participants', 1);
+    }
+
+    /** @test */
+    public function login_uses_the_event_shown_on_the_submitted_form_even_after_another_tab_picks_a_different_one()
+    {
+        $this->withExceptionHandling();
+        $first = Gig::factory()->live()->create();
+        $second = Gig::factory()->live()->create();
+        $user = User::factory()->create(['password' => bcrypt('guest-password')]);
+        $this->get(route('gig.entry', $first))->assertRedirect(route('login'));
+        $this->get(route('login'))->assertSee('name="guest_event" value="'.$first->id.'"', false);
+        $this->get(route('gig.entry', $second))->assertRedirect(route('login'));
+        $this->post(route('login'), [
+            'email' => $user->email, 'password' => 'guest-password', 'guest_event' => (string) $first->id,
+        ])->assertRedirect(route('cardapio.index'))->assertSessionHas('live_event.key', 'gig:'.$first->id);
+        $this->assertDatabaseCount('participants', 1);
+    }
+
+    /** @test */
+    public function logging_in_without_picking_an_event_keeps_the_normal_landing_page()
+    {
+        Gig::factory()->count(2)->live()->create();
+        $user = User::factory()->create(['password' => bcrypt('guest-password')]);
+        $this->get(route('login'))->assertSee(self::MODAL, false)->assertDontSee('name="guest_event"', false);
+        $this->post(route('login'), ['email' => $user->email, 'password' => 'guest-password'])
+            ->assertRedirect(route('home'));
+        $this->get(route('home'))->assertOk()->assertSee(self::MODAL, false);
+        $this->assertDatabaseCount('participants', 0);
+    }
+
+    /** @test */
+    public function an_event_that_closes_during_login_does_not_switch_the_account_to_another_event()
+    {
+        $this->withExceptionHandling();
+        $chosen = Gig::factory()->live()->create();
+        Gig::factory()->live()->create();
+        $user = User::factory()->create(['password' => bcrypt('guest-password')]);
+        $entry = route('gig.entry', $chosen);
+        $this->get($entry)->assertRedirect(route('login'));
+        $chosen->update(['is_live' => false]);
+        $this->post(route('login'), ['email' => $user->email, 'password' => 'guest-password'])->assertRedirect($entry);
+        $this->get($entry)->assertOk()->assertSee('Esse evento não está aberto')->assertDontSee(self::MODAL, false);
         $this->assertDatabaseCount('participants', 0);
     }
 

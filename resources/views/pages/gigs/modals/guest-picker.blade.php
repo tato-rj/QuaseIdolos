@@ -17,9 +17,6 @@
             <button type="button" class="btn btn-secondary flex-shrink-0" disabled>@lang('models/gig.picker.enter')</button>
             @elseif(auth()->check() && ! $gig->password()->required())
             @include('pages.gigs.join.entry-form')
-            @elseif((request()->routeIs('gig.entry') && $gig->is(request()->route('gig')))
-                || (request()->routeIs('login', 'register', 'password.*') && session('url.intended') === route('gig.entry', $gig)))
-            <button type="button" class="btn btn-secondary flex-shrink-0" data-bs-dismiss="modal">@lang('models/gig.picker.enter')</button>
             @else
             <a href="{{route('gig.entry', $gig)}}" class="btn btn-secondary flex-shrink-0">@lang('models/gig.picker.enter')</a>
             @endif

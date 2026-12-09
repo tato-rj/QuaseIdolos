@@ -102,6 +102,15 @@ class Song extends BaseModel
         return $query->orderBy('song_requests_count', 'desc')->take($count);
     }
 
+    public function scopeVisibleInCardapio($query)
+    {
+        $admin = auth()->user()->admin ?? null;
+
+        return $admin
+            ? $query->whereIntegerNotInRaw('songs.id', $admin->unknown_songs)
+            : $query->shouldShow();
+    }
+
     public function scopeShouldShow($query)
     {
         if (auth()->check() && auth()->user()->liveGig instanceof Gig) {

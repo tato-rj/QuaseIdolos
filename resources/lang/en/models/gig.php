@@ -7,6 +7,7 @@ return [
 		'message' => 'We have :count events happening at the same time. If you’re at one of them, choose your event here:',
 		'enter' => 'Join',
 		'password' => 'Event password',
+		'selected' => 'Selected event: :name',
 		'paused' => 'Paused',
 		'on_break' => 'This event will be back shortly',
 		'closed' => 'This event is closed',

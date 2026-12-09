@@ -10,6 +10,7 @@
 			@include('components.pagetitle', ['title' => __('views/auth.signup')])
 			<div class="mb-3">
 				@form(['method' => 'POST', 'url' => '#', 'data' => ['trigger' => 'loader']])
+					@include('auth.selected-event')
 					@input([
 						'icon' => 'user',
 						'label' => __('views/auth.name.label'),

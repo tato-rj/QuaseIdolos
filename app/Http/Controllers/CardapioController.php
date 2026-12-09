@@ -19,11 +19,11 @@ class CardapioController extends Controller
             'musica' => 'nullable|integer',
         ]);
 
-        $songs = Song::cardapio($request)->forCardapioListing()->shouldShow()->visibleArtist()
+        $songs = Song::cardapio($request)->forCardapioListing()->visibleInCardapio()->visibleArtist()
             ->alphabetically()->paginate($this->songsPerPage)->withQueryString();
 
         $artists = Artist::orderby('name')->visible()->whereHas('songs', function($q) {
-            $q->shouldShow();
+            $q->visibleInCardapio();
         })->paginate($this->artistsPerPage)->withQueryString();
         
         $genres = cache()->remember('genres', now()->addDay(), function() {
@@ -67,11 +67,17 @@ class CardapioController extends Controller
 
         if (auth()->check())
             auth()->user()->tryToJoin(Gig::ready()->get());
-        
-        $query = Song::search($request->input)->forCardapioListing()->shouldShow()->alphabetically();
+
+        $table = $request->table ?? 'pages.cardapio.results.table';
+        $query = Song::search($request->input)->forCardapioListing()->alphabetically();
+        if ($table === 'pages.song-requests.change.table') {
+            $query->shouldShow();
+        } else {
+            $query->visibleInCardapio();
+        }
+
         $songs = $request->boolean('paginate')
             ? $query->paginate($this->songsPerPage)->withQueryString() : $query->get();
-        $table = $request->table ?? 'pages.cardapio.results.table';
         $songRequestId = $request->song_request_id;
 
         return view($table, compact(['songs', 'songRequestId']))->render();

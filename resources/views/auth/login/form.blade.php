@@ -1,6 +1,7 @@
 <div>
 	<div class="mb-3">
 		@form(['method' => 'POST', 'url' => route('login'), 'data' => ['trigger' => 'loader']])
+			@include('auth.selected-event')
 			@input([
 				'icon' => 'envelope',
 				'label' => 'Email',

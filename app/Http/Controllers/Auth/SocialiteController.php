@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use Laravel\Socialite\Facades\Socialite;
 use App\Models\{User, SocialAccount};
+use App\Support\GuestEventPicker;
 
 class SocialiteController extends Controller
 {
@@ -33,9 +34,7 @@ class SocialiteController extends Controller
                 $this->newUser($driver, $socialUser);
             }
 
-            $intended = session('url.intended', '');
-            $gigId = basename($intended);
-            if (ctype_digit($gigId) && $intended === route('gig.entry', $gigId))
+            if (GuestEventPicker::intendedId(request()))
                 return redirect()->intended();
 
             return redirect()->route('home');
